@@ -1,14 +1,58 @@
 # ChangeLog
 
+## 1.21.2
+
+### Fixed
+- Reject duplicate fields when parsing key vault documents and FLE1 placeholders.
+
+## 1.21.1
+
+### Fixed
+- Validate inputs before interpolating them into a KMS HTTP request.
+
+## 1.21.0
+
+### Changed
+- Bump downloaded libbson version from 2.3.3 to 2.5.6.
+
+### Removed
+- Discontinue builds for EOL Debian releases (version 11, 10, and 9) and remove corresponding CI tasks.
+- Remove support for the `prefixPreview`, `suffixPreview`, and `substringPreview` query types. Setting them with `mongocrypt_ctx_setopt_query_type` or using them in encryptedFields is now an error.
+
+## 1.20.5
+
+### Fixed
+- Fix possible abort parsing endpoints.
+- Reject more payloads that cannot be decrypted in explicit decryption.
+- Fix more degenerate cases of masterKey parsing.
+
+## 1.20.4
+
+### Fixed
+- Reject undersized decryption payloads.
+
+## 1.20.3
+
+### Fixed
+- Validate database and collection name arguments against "." and NUL bytes.
+
+## 1.20.2
+
+### Changed
+- Add checks when creating GCP requests.
+
 ## 1.20.1
 
-## Changed
+### Changed
 - Bump downloaded libbson version from 2.3.0 to 2.3.3 to address configuration error with CMake 4.4.0.
 
 ## 1.20.0
 
 ### Added
 - Stable support for substring queries.
+
+### Removed
+- RHEL 6.2 builds. Use the `linux-x86_64-glibc_2_7-nocrypto` build instead as it has an equivalent glibc requirement.
 
 ## 1.19.2
 

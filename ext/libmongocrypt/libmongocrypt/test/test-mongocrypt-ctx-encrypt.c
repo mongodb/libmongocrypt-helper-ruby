@@ -362,6 +362,119 @@ static void _test_encrypt_init(_mongocrypt_tester_t *tester) {
     mongocrypt_destroy(crypt);
 }
 
+/* Test that a db name containing a dot or an embedded NUL is rejected.
+ * A db name like "a.b" would otherwise produce the namespace "a.b.coll",
+ * retargeting the operation at database "a" and collection "b.coll".
+ * Regression test for MONGOCRYPT-977. */
+static void _test_encrypt_init_invalid_db_collection(_mongocrypt_tester_t *tester) {
+    mongocrypt_t *crypt = _mongocrypt_tester_mongocrypt(TESTER_MONGOCRYPT_DEFAULT);
+
+    {
+        /* Dot in db name. */
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "a.b", -1, TEST_FILE("./test/example/cmd.json")),
+                     ctx,
+                     "invalid db");
+        mongocrypt_ctx_destroy(ctx);
+    }
+
+    {
+        /* Embedded NUL in db name. */
+        const char db[] = "a\0b";
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, db, 3, TEST_FILE("./test/example/cmd.json")), ctx, "invalid db");
+        mongocrypt_ctx_destroy(ctx);
+    }
+
+    {
+        /* A dot in a collection name is legal, and must keep working. */
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_OK(mongocrypt_ctx_encrypt_init(ctx, "test", -1, TEST_BSON("{'find': 'a.b'}")), ctx);
+        mongocrypt_ctx_destroy(ctx);
+    }
+
+    {
+        /* Embedded NUL in the collection name of the command. */
+        bson_t *cmd = bson_new();
+        BSON_ASSERT(bson_append_utf8(cmd, "find", -1, "a\0b", 3));
+        mongocrypt_binary_t *bin = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(cmd), cmd->len);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "test", -1, bin),
+                     ctx,
+                     "collection name must not contain an embedded null byte");
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_binary_destroy(bin);
+        bson_destroy(cmd);
+    }
+
+    {
+        /* Embedded NUL in the `bulkWrite` nsInfo namespace. */
+        bson_t *cmd = bson_new();
+        bson_array_builder_t *nsInfo;
+        bson_t ns0;
+        BSON_ASSERT(BSON_APPEND_INT32(cmd, "bulkWrite", 1));
+        BSON_ASSERT(BSON_APPEND_ARRAY_BUILDER_BEGIN(cmd, "nsInfo", &nsInfo));
+        BSON_ASSERT(bson_array_builder_append_document_begin(nsInfo, &ns0));
+        BSON_ASSERT(bson_append_utf8(&ns0, "ns", -1, "db.coll\0evil", 12));
+        BSON_ASSERT(bson_array_builder_append_document_end(nsInfo, &ns0));
+        BSON_ASSERT(bson_append_array_builder_end(cmd, nsInfo));
+        mongocrypt_binary_t *bin = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(cmd), cmd->len);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "test", -1, bin), ctx, "must not contain an embedded null byte");
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_binary_destroy(bin);
+        bson_destroy(cmd);
+    }
+
+    {
+        /* Embedded NUL in a $lookup 'from' collection name. */
+        bson_t *cmd = bson_new();
+        bson_array_builder_t *pipeline;
+        bson_t stage, lookup;
+        BSON_ASSERT(BSON_APPEND_UTF8(cmd, "aggregate", "coll"));
+        BSON_ASSERT(BSON_APPEND_ARRAY_BUILDER_BEGIN(cmd, "pipeline", &pipeline));
+        BSON_ASSERT(bson_array_builder_append_document_begin(pipeline, &stage));
+        BSON_ASSERT(BSON_APPEND_DOCUMENT_BEGIN(&stage, "$lookup", &lookup));
+        BSON_ASSERT(bson_append_utf8(&lookup, "from", -1, "a\0b", 3));
+        BSON_ASSERT(bson_append_document_end(&stage, &lookup));
+        BSON_ASSERT(bson_array_builder_append_document_end(pipeline, &stage));
+        BSON_ASSERT(bson_append_array_builder_end(cmd, pipeline));
+        mongocrypt_binary_t *bin = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(cmd), cmd->len);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "test", -1, bin),
+                     ctx,
+                     "'from' collection name must not contain an embedded null byte");
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_binary_destroy(bin);
+        bson_destroy(cmd);
+    }
+
+    {
+        /* Embedded NUL in a $unionWith 'coll' collection name. */
+        bson_t *cmd = bson_new();
+        bson_array_builder_t *pipeline;
+        bson_t stage, unionWith;
+        BSON_ASSERT(BSON_APPEND_UTF8(cmd, "aggregate", "coll"));
+        BSON_ASSERT(BSON_APPEND_ARRAY_BUILDER_BEGIN(cmd, "pipeline", &pipeline));
+        BSON_ASSERT(bson_array_builder_append_document_begin(pipeline, &stage));
+        BSON_ASSERT(BSON_APPEND_DOCUMENT_BEGIN(&stage, "$unionWith", &unionWith));
+        BSON_ASSERT(bson_append_utf8(&unionWith, "coll", -1, "a\0b", 3));
+        BSON_ASSERT(bson_append_document_end(&stage, &unionWith));
+        BSON_ASSERT(bson_array_builder_append_document_end(pipeline, &stage));
+        BSON_ASSERT(bson_append_array_builder_end(cmd, pipeline));
+        mongocrypt_binary_t *bin = mongocrypt_binary_new_from_data((uint8_t *)bson_get_data(cmd), cmd->len);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "test", -1, bin),
+                     ctx,
+                     "'coll' collection name must not contain an embedded null byte");
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_binary_destroy(bin);
+        bson_destroy(cmd);
+    }
+
+    mongocrypt_destroy(crypt);
+}
+
 static void _test_encrypt_need_collinfo(_mongocrypt_tester_t *tester) {
     mongocrypt_t *crypt;
     mongocrypt_ctx_t *ctx;
@@ -2511,62 +2624,6 @@ static void _test_encrypt_fle2_explicit(_mongocrypt_tester_t *tester) {
     }
 
     {
-        // "suffixPreview" is a deprecated alias for "suffix" and must produce identical output.
-        ee_testcase tc = {0};
-        tc.desc = "find suffixPreview";
-        tc.algorithm = MONGOCRYPT_ALGORITHM_STRING_STR;
-        tc.query_type = MONGOCRYPT_QUERY_TYPE_SUFFIXPREVIEW_DEPRECATED_STR;
-        tc.contention_factor = OPT_I64(1);
-        tc.msg = TEST_BSON("{'v': 'abc'}");
-        tc.user_key_id = &keyABC_id;
-        tc.keys_to_feed[0] = keyABC;
-        tc.text_opts = TEST_BSON(RAW_STRING({
-            "caseSensitive" : true,
-            "diacriticSensitive" : true,
-            "suffix" : {"strMinQueryLength" : 1, "strMaxQueryLength" : 100}
-        }));
-        tc.expect = TEST_FILE("./test/data/fle2-explicit/find-suffix.json");
-        ee_testcase_run(&tc);
-    }
-
-    {
-        // "prefixPreview" is a deprecated alias for "prefix" and must produce identical output.
-        ee_testcase tc = {0};
-        tc.desc = "find prefixPreview";
-        tc.algorithm = MONGOCRYPT_ALGORITHM_STRING_STR;
-        tc.query_type = MONGOCRYPT_QUERY_TYPE_PREFIXPREVIEW_DEPRECATED_STR;
-        tc.contention_factor = OPT_I64(1);
-        tc.msg = TEST_BSON("{'v': 'abc'}");
-        tc.user_key_id = &keyABC_id;
-        tc.keys_to_feed[0] = keyABC;
-        tc.text_opts = TEST_BSON(RAW_STRING({
-            "caseSensitive" : true,
-            "diacriticSensitive" : true,
-            "prefix" : {"strMinQueryLength" : 1, "strMaxQueryLength" : 100}
-        }));
-        tc.expect = TEST_FILE("./test/data/fle2-explicit/find-prefix.json");
-        ee_testcase_run(&tc);
-    }
-
-    {
-        ee_testcase tc = {0};
-        tc.desc = "find substring";
-        tc.algorithm = MONGOCRYPT_ALGORITHM_STRING_STR;
-        tc.query_type = MONGOCRYPT_QUERY_TYPE_SUBSTRINGPREVIEW_DEPRECATED_STR;
-        tc.contention_factor = OPT_I64(1);
-        tc.msg = TEST_BSON("{'v': 'abc'}");
-        tc.user_key_id = &keyABC_id;
-        tc.keys_to_feed[0] = keyABC;
-        tc.text_opts = TEST_BSON(RAW_STRING({
-            "caseSensitive" : true,
-            "diacriticSensitive" : true,
-            "substring" : {"strMaxLength" : 100, "strMinQueryLength" : 1, "strMaxQueryLength" : 100}
-        }));
-        tc.expect = TEST_FILE("./test/data/fle2-explicit/find-substring.json");
-        ee_testcase_run(&tc);
-    }
-
-    {
         ee_testcase tc = {0};
         tc.desc = "find substring";
         tc.algorithm = MONGOCRYPT_ALGORITHM_STRING_STR;
@@ -4430,9 +4487,9 @@ static void _test_rangePreview_fails(_mongocrypt_tester_t *tester) {
     bson_free(local_kek);
 }
 
-// `_test_prefixPreview_suffixPreview_succeeds` tests that "prefixPreview" and "suffixPreview" are accepted as
-// deprecated aliases for "prefix" and "suffix".
-static void _test_prefixPreview_suffixPreview_succeeds(_mongocrypt_tester_t *tester) {
+// `_test_prefixPreview_suffixPreview` tests that "prefixPreview", "suffixPreview", and "substringPreview" are rejected
+// as explicit encryption query types and in encryptedFields.
+static void _test_prefixPreview_suffixPreview(_mongocrypt_tester_t *tester) {
 #define TF(suffix) TEST_FILE("./test/data/fle2-insert-text-search-preview/" suffix)
 
     // local_kek is the KEK used to encrypt the keyMaterial in ./test/data/key-document-local.json
@@ -4441,31 +4498,35 @@ static void _test_prefixPreview_suffixPreview_succeeds(_mongocrypt_tester_t *tes
     mongocrypt_binary_t *kms_providers =
         TEST_BSON(BSON_STR({"local" : {"key" : {"$binary" : {"base64" : "%s", "subType" : "00"}}}}), local_kek);
 
-    // Test setting 'prefixPreview' as an explicit encryption queryType succeeds.
+    // Test setting 'prefixPreview' as an explicit encryption queryType results in error.
     {
         mongocrypt_t *crypt = mongocrypt_new();
         mongocrypt_setopt_kms_providers(crypt, kms_providers);
         ASSERT_OK(mongocrypt_init(crypt), crypt);
         mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
         ASSERT_OK(ctx, crypt);
-        ASSERT_OK(mongocrypt_ctx_setopt_query_type(ctx, MONGOCRYPT_QUERY_TYPE_PREFIXPREVIEW_DEPRECATED_STR, -1), ctx);
+        ASSERT_FAILS(mongocrypt_ctx_setopt_query_type(ctx, MONGOCRYPT_QUERY_TYPE_PREFIXPREVIEW_DEPRECATED_STR, -1),
+                     ctx,
+                     "Query type 'prefixPreview' is deprecated");
         mongocrypt_ctx_destroy(ctx);
         mongocrypt_destroy(crypt);
     }
 
-    // Test setting 'suffixPreview' as an explicit encryption queryType succeeds.
+    // Test setting 'suffixPreview' as an explicit encryption queryType results in error.
     {
         mongocrypt_t *crypt = mongocrypt_new();
         mongocrypt_setopt_kms_providers(crypt, kms_providers);
         ASSERT_OK(mongocrypt_init(crypt), crypt);
         mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
         ASSERT_OK(ctx, crypt);
-        ASSERT_OK(mongocrypt_ctx_setopt_query_type(ctx, MONGOCRYPT_QUERY_TYPE_SUFFIXPREVIEW_DEPRECATED_STR, -1), ctx);
+        ASSERT_FAILS(mongocrypt_ctx_setopt_query_type(ctx, MONGOCRYPT_QUERY_TYPE_SUFFIXPREVIEW_DEPRECATED_STR, -1),
+                     ctx,
+                     "Query type 'suffixPreview' is deprecated");
         mongocrypt_ctx_destroy(ctx);
         mongocrypt_destroy(crypt);
     }
 
-    // Test setting 'prefixPreview' from encryptedFields succeeds.
+    // Test setting 'prefixPreview' from encryptedFields results in error.
     {
         mongocrypt_t *crypt = mongocrypt_new();
         mongocrypt_setopt_kms_providers(crypt, kms_providers);
@@ -4474,12 +4535,14 @@ static void _test_prefixPreview_suffixPreview_succeeds(_mongocrypt_tester_t *tes
         ASSERT_OK(mongocrypt_init(crypt), crypt);
         mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
         ASSERT_OK(ctx, crypt);
-        ASSERT_OK(mongocrypt_ctx_encrypt_init(ctx, "db", -1, TF("cmd.json")), ctx);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "db", -1, TF("cmd.json")),
+                     ctx,
+                     "Cannot use field 'encrypted' with 'prefixPreview' queries");
         mongocrypt_ctx_destroy(ctx);
         mongocrypt_destroy(crypt);
     }
 
-    // Test setting 'suffixPreview' from encryptedFields succeeds.
+    // Test setting 'suffixPreview' from encryptedFields results in error.
     {
         mongocrypt_t *crypt = mongocrypt_new();
         mongocrypt_setopt_kms_providers(crypt, kms_providers);
@@ -4488,7 +4551,24 @@ static void _test_prefixPreview_suffixPreview_succeeds(_mongocrypt_tester_t *tes
         ASSERT_OK(mongocrypt_init(crypt), crypt);
         mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
         ASSERT_OK(ctx, crypt);
-        ASSERT_OK(mongocrypt_ctx_encrypt_init(ctx, "db", -1, TF("cmd.json")), ctx);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "db", -1, TF("cmd.json")),
+                     ctx,
+                     "Cannot use field 'encrypted' with 'suffixPreview' queries");
+        mongocrypt_ctx_destroy(ctx);
+        mongocrypt_destroy(crypt);
+    }
+    // Test setting 'substringPreview' from encryptedFields results in error.
+    {
+        mongocrypt_t *crypt = mongocrypt_new();
+        mongocrypt_setopt_kms_providers(crypt, kms_providers);
+        ASSERT_OK(mongocrypt_setopt_encrypted_field_config_map(crypt, TF("encrypted-field-map-substringPreview.json")),
+                  crypt);
+        ASSERT_OK(mongocrypt_init(crypt), crypt);
+        mongocrypt_ctx_t *ctx = mongocrypt_ctx_new(crypt);
+        ASSERT_OK(ctx, crypt);
+        ASSERT_FAILS(mongocrypt_ctx_encrypt_init(ctx, "db", -1, TF("cmd.json")),
+                     ctx,
+                     "Cannot use field 'encrypted' with 'substringPreview' queries");
         mongocrypt_ctx_destroy(ctx);
         mongocrypt_destroy(crypt);
     }
@@ -6830,6 +6910,7 @@ static void _test_qe_keyAltName_kms(_mongocrypt_tester_t *tester) {
 void _mongocrypt_tester_install_ctx_encrypt(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_explicit_encrypt_init);
     INSTALL_TEST(_test_encrypt_init);
+    INSTALL_TEST(_test_encrypt_init_invalid_db_collection);
     INSTALL_TEST(_test_encrypt_need_collinfo);
     INSTALL_TEST(_test_encrypt_need_markings);
     INSTALL_TEST(_test_encrypt_csfle_no_needs_markings);
@@ -6917,7 +6998,7 @@ void _mongocrypt_tester_install_ctx_encrypt(_mongocrypt_tester_t *tester) {
     INSTALL_TEST(_test_encrypt_fle2_insert_text_search_payload_with_str_encode_version);
     INSTALL_TEST(_test_bulkWrite);
     INSTALL_TEST(_test_rangePreview_fails);
-    INSTALL_TEST(_test_prefixPreview_suffixPreview_succeeds);
+    INSTALL_TEST(_test_prefixPreview_suffixPreview);
     INSTALL_TEST(_test_textPreview_fails);
     INSTALL_TEST(_test_no_trimFactor);
     INSTALL_TEST(_test_range_sends_cryptoParams);
