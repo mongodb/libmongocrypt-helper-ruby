@@ -1,5 +1,15 @@
 # ChangeLog
 
+## 1.21.2
+
+### Fixed
+- Reject duplicate fields when parsing key vault documents and FLE1 placeholders.
+
+## 1.21.1
+
+### Fixed
+- Validate inputs before interpolating them into a KMS HTTP request.
+
 ## 1.21.0
 
 ### Changed

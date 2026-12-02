@@ -1,31 +1,31 @@
 {
   "components": [
     {
-      "bom-ref": "pkg:github/mongodb/libmongocrypt@1.20.5",
+      "bom-ref": "pkg:github/mongodb/libmongocrypt@1.21.2",
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://github.com/mongodb/libmongocrypt/archive/1.20.5.tar.gz"
+          "url": "https://github.com/mongodb/libmongocrypt/archive/1.21.2.tar.gz"
         },
         {
           "type": "website",
-          "url": "https://github.com/mongodb/libmongocrypt/tree/1.20.5"
+          "url": "https://github.com/mongodb/libmongocrypt/tree/1.21.2"
         }
       ],
       "group": "mongodb",
       "name": "libmongocrypt",
-      "purl": "pkg:github/mongodb/libmongocrypt@1.20.5",
+      "purl": "pkg:github/mongodb/libmongocrypt@1.21.2",
       "type": "library",
-      "version": "1.20.5"
+      "version": "1.21.2"
     }
   ],
   "dependencies": [
     {
-      "ref": "pkg:github/mongodb/libmongocrypt@1.20.5"
+      "ref": "pkg:github/mongodb/libmongocrypt@1.21.2"
     }
   ],
   "metadata": {
-    "timestamp": "2026-10-13T08:36:57.980963+00:00",
+    "timestamp": "2026-11-30T19:23:30.083983+00:00",
     "tools": [
       {
         "externalReferences": [
@@ -69,7 +69,7 @@
     ]
   },
   "serialNumber": "urn:uuid:67ce9be7-c1c0-436f-a7d7-c636db7b882b",
-  "version": 6,
+  "version": 7,
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
